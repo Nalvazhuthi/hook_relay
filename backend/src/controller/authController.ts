@@ -47,6 +47,7 @@ const loginUser = asyncHandler(async (req: Request, res: Response) => {
 
 const registerUser = asyncHandler(async (req: Request, res: Response) => {
   const { name, email, password } = req.body || {};
+  console.log(name, email, password);
 
   if (!name || !email || !password) {
     res.status(400).json({ message: "Field Missing" });

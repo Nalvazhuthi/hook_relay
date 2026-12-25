@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import Link from "next/link";
+import axios from "axios";
 import {
   EyeIcon,
   EyeOffIcon,
@@ -10,10 +11,41 @@ import {
   RelayMark,
   UserIcon,
 } from "@/assets/svgExport";
+import { registerUser } from "@/services/authServices";
+import { useRouter } from "next/navigation";
 
 export default function RegisterPage() {
   const [showPassword, setShowPassword] = useState(false);
+  const [error, setError] = useState("");
+  const route = useRouter();
+  const [userData, setUserData] = useState({
+    name: "",
+    email: "",
+    password: "",
+  });
 
+  const handleChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    setUserData({
+      ...userData,
+      [e.target.name]: e.target.value,
+    });
+  };
+
+  const handleSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+
+    try {
+      const reponse = await registerUser(userData);
+      setError("");
+      route.push("/login");
+    } catch (error) {
+      if (axios.isAxiosError(error)) {
+        setError(error.response?.data?.message || "Login failed");
+      } else {
+        setError("An unexpected error occurred");
+      }
+    }
+  };
   return (
     <div className="flex min-h-screen flex-col bg-[#0A0A12] text-zinc-100">
       {/* Centered Card */}
@@ -37,7 +69,7 @@ export default function RegisterPage() {
             </p>
           </div>
 
-          <form onSubmit={(e) => e.preventDefault()} className="mt-8 space-y-5">
+          <form onSubmit={(e) => handleSubmit(e)} className="mt-8 space-y-5">
             {/* Full Name */}
             <div>
               <label
@@ -52,9 +84,11 @@ export default function RegisterPage() {
                 </span>
                 <input
                   id="name"
+                  name="name"
                   type="text"
                   placeholder="Enter your name"
                   className="w-full rounded-lg border border-white/10 bg-[#171724] py-2.5 pl-10 pr-3.5 text-sm text-white placeholder-zinc-500 outline-none transition focus:border-[#5B45FF] focus:ring-2 focus:ring-[#5B45FF]/25"
+                  onChange={(e) => handleChange(e)}
                 />
               </div>
             </div>
@@ -73,9 +107,11 @@ export default function RegisterPage() {
                 </span>
                 <input
                   id="email"
+                  name="email"
                   type="email"
                   placeholder="Enter your email"
                   className="w-full rounded-lg border border-white/10 bg-[#171724] py-2.5 pl-10 pr-3.5 text-sm text-white placeholder-zinc-500 outline-none transition focus:border-[#5B45FF] focus:ring-2 focus:ring-[#5B45FF]/25"
+                  onChange={(e) => handleChange(e)}
                 />
               </div>
             </div>
@@ -94,9 +130,11 @@ export default function RegisterPage() {
                 </span>
                 <input
                   id="password"
+                  name="password"
                   type={showPassword ? "text" : "password"}
                   placeholder="Create a password"
                   className="w-full rounded-lg border border-white/10 bg-[#171724] py-2.5 pl-10 pr-10 text-sm text-white placeholder-zinc-500 outline-none transition focus:border-[#5B45FF] focus:ring-2 focus:ring-[#5B45FF]/25"
+                  onChange={(e) => handleChange(e)}
                 />
                 <button
                   type="button"
@@ -112,6 +150,12 @@ export default function RegisterPage() {
                 </button>
               </div>
             </div>
+
+            {error && (
+              <div className="rounded-lg border border-red-500/20 bg-red-500/10 px-3 py-2 text-sm text-red-400">
+                {error}
+              </div>
+            )}
 
             {/* Create Account Button */}
             <button

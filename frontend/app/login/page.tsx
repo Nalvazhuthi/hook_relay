@@ -1,6 +1,5 @@
 "use client";
-
-import { useEffect, useState } from "react";
+import {  useState } from "react";
 import Link from "next/link";
 import {
   EyeIcon,
@@ -9,12 +8,19 @@ import {
   MailIcon,
   RelayMark,
 } from "@/assets/svgExport";
+import axios from "axios";
+import { loginUser } from "@/services/authServices";
+import { useRouter } from "next/navigation";
 
 export default function LoginPage() {
+  const route = useRouter();
+
   const [userData, setUserData] = useState({
     email: "",
     password: "",
   });
+
+  const [error, setError] = useState("");
 
   const handleChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     setUserData({
@@ -23,9 +29,29 @@ export default function LoginPage() {
     });
   };
 
-  const handleSubmit = (e: React.FormEvent<HTMLFormElement>) => {
+  const handleSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
-    console.log(userData);
+
+    try {
+      const response = await loginUser(userData);
+
+      const { token, user } = response;
+
+      if (rememberMe) {
+        localStorage.setItem("token", token);
+      } else {
+        sessionStorage.setItem("token", token);
+      }
+      setError("");
+      route.push("/")
+      console.log("Login successful", user);
+    } catch (error) {
+      if (axios.isAxiosError(error)) {
+        setError(error.response?.data?.message || "Login failed");
+      } else {
+        setError("An unexpected error occurred");
+      }
+    }
   };
   const [showPassword, setShowPassword] = useState(false);
   const [rememberMe, setRememberMe] = useState(false);
@@ -76,7 +102,6 @@ export default function LoginPage() {
                 />
               </div>
             </div>
-
             {/* Password */}
             <div>
               <label
@@ -111,7 +136,6 @@ export default function LoginPage() {
                 </button>
               </div>
             </div>
-
             {/* Remember me & Forgot password */}
             <div className="flex items-center justify-between text-xs">
               <label className="inline-flex cursor-pointer items-center gap-2 text-zinc-300">
@@ -131,14 +155,19 @@ export default function LoginPage() {
               </Link>
             </div>
 
+            {error && (
+              <div className="rounded-lg border border-red-500/20 bg-red-500/10 px-3 py-2 text-sm text-red-400">
+                {error}
+              </div>
+            )}
+
             {/* Sign In Button */}
             <button
               type="submit"
-              className="w-full rounded-lg bg-[#5B45FF] py-2.5 text-sm font-semibold text-white transition hover:bg-[#6A56FF] active:scale-[0.99]"
+              className="w-full rounded-lg bg-[#5B45FF] py-2.5 text-sm font-semibold text-white transition hover:bg-[#6A56FF] active:scale-[0.99] cursor-pointer"
             >
               Sign in
             </button>
-
             {/* Divider */}
             <div className="relative flex items-center py-1">
               <div className="flex-grow border-t border-white/10" />
