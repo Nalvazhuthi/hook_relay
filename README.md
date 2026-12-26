@@ -1,36 +1,55 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# HookRelay
 
-## Getting Started
+Reliable webhook delivery infrastructure built with **Next.js**, **Express**, **PostgreSQL**, and **Prisma**.
 
-First, run the development server:
+## Architecture
 
-```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
+```mermaid
+flowchart LR
+  App[Your App] -->|POST /v1/events + API Key| API[Express API]
+  API -->|Single TX: event + deliveries| DB[(PostgreSQL)]
+  Worker[Delivery Worker] -->|FOR UPDATE SKIP LOCKED| DB
+  Worker -->|HTTPS + HMAC-SHA256| Receiver[Customer Endpoint]
+  Dashboard[Next.js Dashboard] -->|JWT Auth| API
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+### How One Event Travels
+1. Your app sends `POST /v1/events` with an API key and optional `idempotency-key`.
+2. The API validates the payload (256 KB limit) and inserts the `event` and one `delivery` per active subscribed `endpoint` in a single PostgreSQL transaction, returning `202 Accepted`.
+3. The worker claims due `deliveries` with `FOR UPDATE SKIP LOCKED`, sets a 30s lease, and commits before making the HTTP call.
+4. It verifies the target URL (HTTPS only, DNS-pinned to block private/loopback/metadata IPs and DNS rebinding), signs `${event_id}.${timestamp}.${rawBody}` with HMAC-SHA256, and sends with a 15s timeout.
+5. On failure, it retries with exponential backoff + jitter (`30s`, `2m`, `10m`, `1h`, `6h`, `24h`) before moving exhausted deliveries to the Dead Letter Queue (`status = 'dead'`) for manual replay.
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+## Local Setup
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+### Option 1: Docker Compose
+```bash
+docker compose up -d
+```
 
-## Learn More
+### Option 2: Manual
+1. **Backend (`backend/`):**
+   ```bash
+   npm install
+   npx prisma migrate dev --name init
+   npm run dev     # API on :4000
+   npm run worker  # Delivery worker
+   ```
+2. **Frontend (`frontend/`):**
+   ```bash
+   npm install
+   npm run dev     # Dashboard on :3000
+   ```
 
-To learn more about Next.js, take a look at the following resources:
+## Failure & Integration Tests
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+Run against a real PostgreSQL instance:
+```bash
+cd backend
+node --test --env-file=.env ./src/tests/failure.test.ts
+```
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
-
-## Deploy on Vercel
-
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
-
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+Covers:
+- **Worker crash recovery:** Expired `processing` leases (`lease_until < NOW()`) are reclaimed.
+- **Concurrent workers:** Two workers using `FOR UPDATE SKIP LOCKED` never double-claim the same job.
+- **SSRF protection:** Blocks IPv4/IPv6 private, loopback, and metadata IPs, and pins the resolved IP on connect.

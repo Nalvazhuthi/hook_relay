@@ -5,6 +5,7 @@ import jwt from "jsonwebtoken";
 import pool from "../config/db.ts";
 
 import type { Request, Response } from "express";
+import "../types/express.d.ts";
 
 const loginUser = asyncHandler(async (req: Request, res: Response) => {
   const { email, password } = req.body || {};
@@ -70,7 +71,7 @@ const registerUser = asyncHandler(async (req: Request, res: Response) => {
   const hashedPassword = await bcrypt.hash(password, 12);
 
   const result = await pool.query(
-    "INSERT INTO users(name, email, password) VALUES($1, $2, $3) RETURNING id, name, email",
+    "INSERT INTO users(name, email, password, updated_at) VALUES($1, $2, $3, NOW()) RETURNING id, name, email",
     [name, normalizedEmail, hashedPassword],
   );
 
@@ -83,6 +84,12 @@ const registerUser = asyncHandler(async (req: Request, res: Response) => {
   });
 });
 
+const getMe = asyncHandler(async (req: Request, res: Response) => {
+  const user = req.user;
+
+  res.status(200).json({ message: "Got You",user });
+});
+
 const generateToken = (id: number) => {
   const secret = process.env.JWT_SECRET;
 
@@ -93,4 +100,4 @@ const generateToken = (id: number) => {
   return jwt.sign({ id }, secret, { expiresIn: "1d" });
 };
 
-export { loginUser, registerUser };
+export { loginUser, registerUser, getMe };

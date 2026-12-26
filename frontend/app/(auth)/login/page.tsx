@@ -1,5 +1,5 @@
 "use client";
-import {  useState } from "react";
+import { useState } from "react";
 import Link from "next/link";
 import {
   EyeIcon,
@@ -37,14 +37,13 @@ export default function LoginPage() {
 
       const { token, user } = response;
 
-      if (rememberMe) {
+      if (rememberMe && token) {
         localStorage.setItem("token", token);
       } else {
         sessionStorage.setItem("token", token);
       }
       setError("");
-      route.push("/")
-      console.log("Login successful", user);
+      route.push("/");
     } catch (error) {
       if (axios.isAxiosError(error)) {
         setError(error.response?.data?.message || "Login failed");
@@ -95,6 +94,7 @@ export default function LoginPage() {
                 <input
                   id="email"
                   type="email"
+                  value={userData.email}
                   placeholder="Enter your email"
                   className="w-full rounded-lg border border-white/10 bg-[#171724] py-2.5 pl-10 pr-3.5 text-sm text-white placeholder-zinc-500 outline-none transition focus:border-[#5B45FF] focus:ring-2 focus:ring-[#5B45FF]/25"
                   name="email"
@@ -117,6 +117,7 @@ export default function LoginPage() {
                 <input
                   id="password"
                   name="password"
+                  value={userData.password}
                   type={showPassword ? "text" : "password"}
                   placeholder="Enter your password"
                   className="w-full rounded-lg border border-white/10 bg-[#171724] py-2.5 pl-10 pr-10 text-sm text-white placeholder-zinc-500 outline-none transition focus:border-[#5B45FF] focus:ring-2 focus:ring-[#5B45FF]/25"

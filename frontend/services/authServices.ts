@@ -1,13 +1,13 @@
 import api from "../lib/axios";
 
 interface LoginData {
-  email: String;
-  password: String;
+  email: string;
+  password: string;
 }
 interface RegisterData {
-  name: String;
-  email: String;
-  password: String;
+  name: string;
+  email: string;
+  password: string;
 }
 
 export const loginUser = async (data: LoginData) => {
@@ -18,6 +18,19 @@ export const loginUser = async (data: LoginData) => {
 
 export const registerUser = async (data: RegisterData) => {
   const response = await api.post("/auth/register", data);
+
+  return response.data;
+};
+
+export const getMe = async () => {
+  const token =
+    typeof window !== "undefined"
+      ? localStorage.getItem("token") || sessionStorage.getItem("token")
+      : null;
+
+  const response = await api.get("/auth/getme", {
+    headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+  });
 
   return response.data;
 };

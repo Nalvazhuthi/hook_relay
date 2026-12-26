@@ -35,12 +35,12 @@ export default function RegisterPage() {
     e.preventDefault();
 
     try {
-      const reponse = await registerUser(userData);
+      await registerUser(userData);
       setError("");
       route.push("/login");
     } catch (error) {
       if (axios.isAxiosError(error)) {
-        setError(error.response?.data?.message || "Login failed");
+        setError(error.response?.data?.message || "Registration failed");
       } else {
         setError("An unexpected error occurred");
       }
@@ -86,6 +86,7 @@ export default function RegisterPage() {
                   id="name"
                   name="name"
                   type="text"
+                  value={userData.name}
                   placeholder="Enter your name"
                   className="w-full rounded-lg border border-white/10 bg-[#171724] py-2.5 pl-10 pr-3.5 text-sm text-white placeholder-zinc-500 outline-none transition focus:border-[#5B45FF] focus:ring-2 focus:ring-[#5B45FF]/25"
                   onChange={(e) => handleChange(e)}
@@ -109,6 +110,7 @@ export default function RegisterPage() {
                   id="email"
                   name="email"
                   type="email"
+                  value={userData.email}
                   placeholder="Enter your email"
                   className="w-full rounded-lg border border-white/10 bg-[#171724] py-2.5 pl-10 pr-3.5 text-sm text-white placeholder-zinc-500 outline-none transition focus:border-[#5B45FF] focus:ring-2 focus:ring-[#5B45FF]/25"
                   onChange={(e) => handleChange(e)}
@@ -131,6 +133,7 @@ export default function RegisterPage() {
                 <input
                   id="password"
                   name="password"
+                  value={userData.password}
                   type={showPassword ? "text" : "password"}
                   placeholder="Create a password"
                   className="w-full rounded-lg border border-white/10 bg-[#171724] py-2.5 pl-10 pr-10 text-sm text-white placeholder-zinc-500 outline-none transition focus:border-[#5B45FF] focus:ring-2 focus:ring-[#5B45FF]/25"

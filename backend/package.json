@@ -4,7 +4,8 @@
   "description": "",
   "main": "index.js",
   "scripts": {
-    "dev": "node --watch --env-file=.env ./src/server.ts"
+    "dev": "node --watch --env-file=.env ./src/server.ts",
+    "worker": "node --watch --env-file=.env ./src/worker.ts"
   },
   "keywords": [],
   "author": "",
@@ -24,6 +25,8 @@
     "@types/express": "^5.0.6",
     "@types/jsonwebtoken": "^9.0.10",
     "@types/node": "^26.6.12",
-    "@types/pg": "^8.23.1"
+    "@types/pg": "^8.23.1",
+    "prisma": "^7.10.1",
+    "typescript": "^7.1.2"
   }
 }
