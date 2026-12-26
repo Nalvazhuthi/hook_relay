@@ -17,20 +17,30 @@ const app = express();
 app.set("trust proxy", Number(process.env.TRUST_PROXY_HOPS || 0));
 app.disable("x-powered-by");
 
-const allowedOrigins = (
-  process.env.CORS_ORIGIN || "http://localhost:3000,http://10.212.168.6:3000"
-)
+const envOrigins = (process.env.CORS_ORIGIN || "")
   .split(",")
-  .map((o) => o.trim());
+  .map((o) => o.trim())
+  .filter(Boolean);
+
+const devOrigins =
+  process.env.NODE_ENV === "production"
+    ? []
+    : ["http://localhost:3000", "http://10.212.168.6:3000"];
+
+const allowedOrigins = Array.from(
+  new Set(["https://hookrelayv1.vercel.app", ...envOrigins, ...devOrigins]),
+);
+
+const corsOptions: cors.CorsOptions = {
+  origin: allowedOrigins,
+  credentials: true,
+  methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+  allowedHeaders: ["Content-Type", "Authorization", "X-Api-Key", "Idempotency-Key"],
+  exposedHeaders: ["Retry-After", "X-Request-Id"],
+};
 
 app.use(requestContext);
-app.use(
-  cors({
-    origin: allowedOrigins,
-    credentials: true,
-    exposedHeaders: ["Retry-After", "X-Request-Id"],
-  }),
-);
+app.use(cors(corsOptions));
 
 useBodyParsers(app);
 
