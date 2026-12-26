@@ -2,10 +2,14 @@
 
 import { useEffect, useState } from "react";
 import { KeyIcon } from "@/assets/svgExport";
+import ConfirmModal from "@/components/ui/ConfirmModal";
+import ErrorNotice from "@/components/ui/ErrorNotice";
+import OneTimeSecret from "@/components/ui/OneTimeSecret";
+import { useProject } from "@/context/ProjectContext";
+import { getErrorMessage } from "@/lib/errors";
 import {
   createApiKey,
   listApiKeys,
-  listProjects,
   revokeApiKey,
 } from "@/services/projectServices";
 
@@ -18,25 +22,39 @@ type ApiKeyItem = {
 };
 
 export default function ApiKeysPage() {
-  const [projectId, setProjectId] = useState<string | null>(null);
+  const { activeProject } = useProject();
+  const projectId = activeProject?.id ?? null;
   const [keys, setKeys] = useState<ApiKeyItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [newKeyName, setNewKeyName] = useState("");
   const [createdRawKey, setCreatedRawKey] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
+  const [revoking, setRevoking] = useState<ApiKeyItem | null>(null);
+  const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     let active = true;
     (async () => {
+      if (!projectId) {
+        if (active) {
+          setKeys([]);
+          setLoading(false);
+        }
+        return;
+      }
       try {
-        const { projects } = await listProjects();
-        if (!active || !projects?.length) return;
-        const pid = projects[0].id;
-        setProjectId(pid);
-        const data = await listApiKeys(pid);
-        if (active) setKeys(data.apiKeys ?? []);
-      } catch {
-        if (active) setKeys([]);
+        const data = await listApiKeys(projectId);
+        if (active) {
+          setKeys(data.apiKeys ?? []);
+          setError(null);
+        }
+      } catch (err) {
+        if (active) {
+          setKeys([]);
+          setError(
+            getErrorMessage(err, "We couldn't load your API keys. Reload the page to try again."),
+          );
+        }
       } finally {
         if (active) setLoading(false);
       }
@@ -44,12 +62,13 @@ export default function ApiKeysPage() {
     return () => {
       active = false;
     };
-  }, []);
+  }, [projectId]);
 
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!projectId) return;
     setCreating(true);
+    setError(null);
     try {
       const res = await createApiKey(
         projectId,
@@ -59,6 +78,8 @@ export default function ApiKeysPage() {
       setNewKeyName("");
       const data = await listApiKeys(projectId);
       setKeys(data.apiKeys ?? []);
+    } catch (err) {
+      setError(getErrorMessage(err, "We couldn't create the key. Please try again."));
     } finally {
       setCreating(false);
     }
@@ -72,6 +93,7 @@ export default function ApiKeysPage() {
         k.id === keyId ? { ...k, revoked_at: new Date().toISOString() } : k,
       ),
     );
+    setRevoking(null);
   };
 
   return (
@@ -81,7 +103,7 @@ export default function ApiKeysPage() {
           API Keys
         </h1>
         <p className="mt-1 text-sm text-muted">
-          Manage project API keys for ingesting events and configuring endpoints
+          Your app uses these keys to send events to this workspace and manage its endpoints
         </p>
       </div>
 
@@ -107,15 +129,17 @@ export default function ApiKeysPage() {
       </form>
 
       {createdRawKey && (
-        <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-4 text-xs">
-          <p className="font-semibold text-emerald-500">
-            API Key Created — copy it now, it won&apos;t be shown again:
-          </p>
-          <code className="mt-2 block break-all rounded-lg bg-surface p-2.5 font-mono text-foreground">
-            {createdRawKey}
-          </code>
+        <div className="rounded-xl border border-border bg-surface p-5">
+          <OneTimeSecret
+            key={createdRawKey}
+            label="New API key"
+            value={createdRawKey}
+            hint="Your app uses this key to send events to HookRelay."
+          />
         </div>
       )}
+
+      <ErrorNotice message={error} />
 
       {/* Keys Table */}
       <div className="rounded-xl border border-border bg-surface">
@@ -123,6 +147,8 @@ export default function ApiKeysPage() {
           <div className="p-8 text-center text-sm text-muted">
             Loading API keys...
           </div>
+        ) : keys.length === 0 && error ? (
+          <p className="p-8 text-center text-sm text-muted">Your keys couldn&apos;t be loaded.</p>
         ) : keys.length === 0 ? (
           <div className="flex flex-col items-center justify-center p-12 text-center">
             <span className="flex h-11 w-11 items-center justify-center rounded-xl bg-primary/10 text-primary">
@@ -171,7 +197,7 @@ export default function ApiKeysPage() {
                       {!k.revoked_at && (
                         <button
                           type="button"
-                          onClick={() => handleRevoke(k.id)}
+                          onClick={() => setRevoking(k)}
                           className="rounded-lg border border-rose-500/30 px-3 py-1 text-xs font-medium text-rose-500 transition hover:bg-rose-500/10"
                         >
                           Revoke
@@ -185,6 +211,26 @@ export default function ApiKeysPage() {
           </div>
         )}
       </div>
+
+      {revoking && (
+        <ConfirmModal
+          title="Revoke API key?"
+          confirmLabel="Revoke key"
+          busyLabel="Revoking..."
+          errorMessage="We couldn't revoke the key. Please try again."
+          onConfirm={() => handleRevoke(revoking.id)}
+          onClose={() => setRevoking(null)}
+        >
+          <p className="break-all text-xs font-medium text-foreground">
+            {revoking.name}{" "}
+            <span className="font-mono text-muted">{revoking.prefix}...</span>
+          </p>
+          <p className="mt-3 text-xs leading-relaxed text-muted">
+            Apps that use this key can&apos;t send events any more, starting right away. You
+            can&apos;t undo this. Create a new key and switch your apps to it first.
+          </p>
+        </ConfirmModal>
+      )}
     </div>
   );
 }

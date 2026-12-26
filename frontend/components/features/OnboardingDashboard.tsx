@@ -10,6 +10,8 @@ import {
 } from "@/assets/svgExport";
 
 type OnboardingDashboardProps = {
+  /** True right after sign-up. */
+  welcome?: boolean;
   onCreateWorkspace?: () => void;
 };
 
@@ -36,7 +38,7 @@ const STEPS = [
     step: "1",
     title: "Create a Workspace",
     description:
-      "A workspace keeps your endpoints, events and team organized.",
+      "A workspace keeps your endpoints, events and API keys together.",
     icon: <LayersIcon className="h-5 w-5 text-primary" />,
   },
   {
@@ -67,10 +69,20 @@ const STEPS = [
 ];
 
 export default function OnboardingDashboard({
+  welcome = false,
   onCreateWorkspace,
 }: OnboardingDashboardProps) {
   return (
     <div className="mx-auto max-w-6xl space-y-10 py-4">
+      {welcome && (
+        <p
+          role="status"
+          className="rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-4 py-3 text-sm text-foreground"
+        >
+          <strong>Your account is ready, and you&apos;re signed in.</strong> We&apos;ve emailed you
+          a link to confirm your address, so we can tell you when an endpoint keeps failing.
+        </p>
+      )}
       {/* Hero Section */}
       <section className="grid items-center gap-10 lg:grid-cols-12">
         <div className="lg:col-span-7">
@@ -110,24 +122,6 @@ export default function OnboardingDashboard({
             >
               <span>+</span>
               <span>Create Workspace</span>
-            </button>
-
-            <button
-              type="button"
-              className="inline-flex items-center gap-2 rounded-lg border border-border bg-surface px-5 py-2.5 text-sm font-medium text-foreground transition hover:bg-surface-muted"
-            >
-              <svg
-                className="h-4 w-4 text-primary"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="2"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-              >
-                <polygon points="5 3 19 12 5 21 5 3" />
-              </svg>
-              <span>Watch 2-min Tour</span>
             </button>
           </div>
         </div>

@@ -11,6 +11,7 @@ import {
   RelayMark,
   UserIcon,
 } from "@/assets/svgExport";
+import { saveToken } from "@/lib/session";
 import { registerUser } from "@/services/authServices";
 import { useRouter } from "next/navigation";
 
@@ -35,9 +36,10 @@ export default function RegisterPage() {
     e.preventDefault();
 
     try {
-      await registerUser(userData);
+      const { token } = await registerUser(userData);
+      saveToken(token, false);
       setError("");
-      route.push("/login");
+      route.push("/overview?welcome=1");
     } catch (error) {
       if (axios.isAxiosError(error)) {
         setError(error.response?.data?.message || "Registration failed");
@@ -86,6 +88,9 @@ export default function RegisterPage() {
                   id="name"
                   name="name"
                   type="text"
+                  required
+                  maxLength={100}
+                  autoComplete="name"
                   value={userData.name}
                   placeholder="Enter your name"
                   className="w-full rounded-lg border border-white/10 bg-[#171724] py-2.5 pl-10 pr-3.5 text-sm text-white placeholder-zinc-500 outline-none transition focus:border-[#5B45FF] focus:ring-2 focus:ring-[#5B45FF]/25"
@@ -110,6 +115,8 @@ export default function RegisterPage() {
                   id="email"
                   name="email"
                   type="email"
+                  required
+                  autoComplete="email"
                   value={userData.email}
                   placeholder="Enter your email"
                   className="w-full rounded-lg border border-white/10 bg-[#171724] py-2.5 pl-10 pr-3.5 text-sm text-white placeholder-zinc-500 outline-none transition focus:border-[#5B45FF] focus:ring-2 focus:ring-[#5B45FF]/25"
@@ -135,7 +142,9 @@ export default function RegisterPage() {
                   name="password"
                   value={userData.password}
                   type={showPassword ? "text" : "password"}
-                  placeholder="Create a password"
+                  placeholder="At least 8 characters"
+                  minLength={8}
+                  required
                   className="w-full rounded-lg border border-white/10 bg-[#171724] py-2.5 pl-10 pr-10 text-sm text-white placeholder-zinc-500 outline-none transition focus:border-[#5B45FF] focus:ring-2 focus:ring-[#5B45FF]/25"
                   onChange={(e) => handleChange(e)}
                 />

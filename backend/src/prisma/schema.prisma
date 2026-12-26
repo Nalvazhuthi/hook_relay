@@ -19,28 +19,56 @@ enum DeliveryStatus {
 }
 
 model User {
-  id        Int       @id @default(autoincrement())
-  name      String
-  email     String    @unique
-  password  String
-  projects  Project[]
-  createdAt DateTime  @default(now()) @map("created_at")
-  updatedAt DateTime  @updatedAt @map("updated_at")
+  id              Int         @id @default(autoincrement())
+  name            String
+  email           String      @unique
+  password        String
+  role            String      @default("user")
+  projects        Project[]
+  tokens          UserToken[]
+  emailVerifiedAt DateTime?   @map("email_verified_at")
+  tokenVersion    Int         @default(0) @map("token_version")
+  suspendedAt     DateTime?   @map("suspended_at") @db.Timestamptz(3)
+  createdAt       DateTime    @default(now()) @map("created_at")
+  updatedAt       DateTime    @updatedAt @map("updated_at")
 
   @@map("users")
 }
 
+model UserToken {
+  id        String   @id
+  userId    Int      @map("user_id")
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  purpose   String
+  tokenHash String   @unique @map("token_hash")
+  expiresAt DateTime @map("expires_at") @db.Timestamptz(3)
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  @@index([userId])
+  @@map("user_tokens")
+}
+
+model RateLimit {
+  key       String   @id
+  tokens    Float
+  updatedAt DateTime @map("updated_at") @db.Timestamptz(3)
+
+  @@index([updatedAt])
+  @@map("rate_limits")
+}
+
 model Project {
-  id        String     @id @default(cuid())
+  id        String      @id @default(cuid())
   name      String
-  slug      String     @unique
-  userId    Int        @map("user_id")
-  user      User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  slug      String      @unique
+  userId    Int         @map("user_id")
+  user      User        @relation(fields: [userId], references: [id], onDelete: Cascade)
   apiKeys   ApiKey[]
   endpoints Endpoint[]
   events    Event[]
-  createdAt DateTime   @default(now()) @map("created_at")
-  updatedAt DateTime   @updatedAt @map("updated_at")
+  inboxes   TestInbox[]
+  createdAt DateTime    @default(now()) @map("created_at")
+  updatedAt DateTime    @updatedAt @map("updated_at")
 
   @@index([userId])
   @@map("projects")
@@ -61,20 +89,30 @@ model ApiKey {
 }
 
 model Endpoint {
-  id               String         @id @default(cuid())
-  projectId        String         @map("project_id")
-  project          Project        @relation(fields: [projectId], references: [id], onDelete: Cascade)
-  url              String
-  encryptedSecret  String         @map("encrypted_secret")
-  status           EndpointStatus @default(active)
-  rateLimit        Int?           @map("rate_limit")
-  concurrencyLimit Int?           @map("concurrency_limit")
-  subscriptions    Subscription[]
-  deliveries       Delivery[]
-  createdAt        DateTime       @default(now()) @map("created_at")
-  updatedAt        DateTime       @updatedAt @map("updated_at")
+  id                      String         @id @default(cuid())
+  projectId               String         @map("project_id")
+  project                 Project        @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  url                     String
+  encryptedSecret         String         @map("encrypted_secret")
+  previousEncryptedSecret String?        @map("previous_encrypted_secret")
+  previousSecretExpiresAt DateTime?      @map("previous_secret_expires_at")
+  status                  EndpointStatus @default(active)
+  rateLimit               Int?           @map("rate_limit")
+  concurrencyLimit        Int?           @map("concurrency_limit")
+  customerId              String?        @map("customer_id")
+  consecutiveFailures     Int            @default(0) @map("consecutive_failures")
+  failingSince            DateTime?      @map("failing_since") @db.Timestamptz(3)
+  failureAlertedAt        DateTime?      @map("failure_alerted_at") @db.Timestamptz(3)
+  pendingAlert            String?        @map("pending_alert")
+  deletedAt               DateTime?      @map("deleted_at") @db.Timestamptz(3)
+  subscriptions           Subscription[]
+  deliveries              Delivery[]
+  inboxes                 TestInbox[]
+  createdAt               DateTime       @default(now()) @map("created_at")
+  updatedAt               DateTime       @updatedAt @map("updated_at")
 
   @@index([projectId])
+  @@index([projectId, customerId])
   @@map("endpoints")
 }
 
@@ -95,13 +133,15 @@ model Event {
   projectId      String     @map("project_id")
   project        Project    @relation(fields: [projectId], references: [id], onDelete: Cascade)
   type           String
-  payload        Json
+  payload        Json       @db.Json
   idempotencyKey String?    @map("idempotency_key")
+  customerId     String?    @map("customer_id")
   deliveries     Delivery[]
   createdAt      DateTime   @default(now()) @map("created_at")
 
   @@unique([projectId, idempotencyKey])
   @@index([projectId, createdAt])
+  @@index([createdAt])
   @@map("events")
 }
 
@@ -121,6 +161,7 @@ model Delivery {
 
   @@index([status, nextAttemptAt])
   @@index([endpointId])
+  @@index([eventId])
   @@map("deliveries")
 }
 
@@ -136,4 +177,36 @@ model DeliveryAttempt {
 
   @@index([deliveryId])
   @@map("delivery_attempts")
+}
+
+model TestInbox {
+  id         String             @id @default(cuid())
+  projectId  String             @map("project_id")
+  project    Project            @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  endpointId String             @map("endpoint_id")
+  endpoint   Endpoint           @relation(fields: [endpointId], references: [id], onDelete: Cascade)
+  expiresAt  DateTime           @map("expires_at")
+  createdAt  DateTime           @default(now()) @map("created_at")
+  requests   TestInboxRequest[]
+
+  @@index([projectId])
+  @@index([endpointId])
+  @@index([expiresAt])
+  @@map("test_inboxes")
+}
+
+model TestInboxRequest {
+  id             String    @id @default(cuid())
+  inboxId        String    @map("inbox_id")
+  inbox          TestInbox @relation(fields: [inboxId], references: [id], onDelete: Cascade)
+  method         String    @default("POST")
+  headers        Json
+  rawBody        String    @default("") @map("raw_body")
+  payload        Json
+  signature      String?
+  signatureValid Boolean   @default(false) @map("signature_valid")
+  receivedAt     DateTime  @default(now()) @map("received_at")
+
+  @@index([inboxId, receivedAt])
+  @@map("test_inbox_requests")
 }

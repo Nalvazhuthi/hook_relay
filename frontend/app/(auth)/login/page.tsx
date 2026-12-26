@@ -9,6 +9,7 @@ import {
   RelayMark,
 } from "@/assets/svgExport";
 import axios from "axios";
+import { saveToken } from "@/lib/session";
 import { loginUser } from "@/services/authServices";
 import { useRouter } from "next/navigation";
 
@@ -35,15 +36,11 @@ export default function LoginPage() {
     try {
       const response = await loginUser(userData);
 
-      const { token, user } = response;
+      const { token } = response;
 
-      if (rememberMe && token) {
-        localStorage.setItem("token", token);
-      } else {
-        sessionStorage.setItem("token", token);
-      }
+      saveToken(token, rememberMe);
       setError("");
-      route.push("/");
+      route.push("/overview");
     } catch (error) {
       if (axios.isAxiosError(error)) {
         setError(error.response?.data?.message || "Login failed");
@@ -149,7 +146,7 @@ export default function LoginPage() {
                 <span>Remember me</span>
               </label>
               <Link
-                href="#"
+                href="/forgot-password"
                 className="font-medium text-[#7C6AFF] transition hover:text-[#9889FF]"
               >
                 Forgot password?

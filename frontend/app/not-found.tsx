@@ -23,7 +23,7 @@ export default function NotFound() {
         className="mt-8 inline-flex items-center gap-2 rounded-lg bg-primary px-5 py-2.5 text-xs font-semibold text-primary-foreground shadow-sm transition hover:brightness-110"
       >
         <span>←</span>
-        <span>Back to Overview</span>
+        <span>Back to the home page</span>
       </Link>
     </div>
   );

@@ -1,0 +1,30 @@
+{
+  "name": "@hookrelay/verify",
+  "version": "0.2.0",
+  "description": "Webhook signature verification for HookRelay. Compatible with Standard Webhooks.",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": ["dist"],
+  "sideEffects": false,
+  "engines": { "node": ">=18" },
+  "scripts": {
+    "build": "node -e \"fs.rmSync('dist', { recursive: true, force: true })\" && tsc -p tsconfig.build.json",
+    "typecheck": "tsc --noEmit",
+    "test": "node --test ./src/index.test.ts",
+    "prepack": "npm run build"
+  },
+  "publishConfig": { "access": "public" },
+  "keywords": ["hookrelay", "webhooks", "hmac", "signature", "standard-webhooks"],
+  "license": "ISC",
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "typescript": "^7.1.2"
+  }
+}

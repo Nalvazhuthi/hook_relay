@@ -21,12 +21,20 @@ export const apiKeyAuth = async (
   const hashedKey = crypto.createHash("sha256").update(rawKey).digest("hex");
 
   const result = await pool.query(
-    "SELECT project_id FROM api_keys WHERE hashed_key = $1 AND revoked_at IS NULL",
+    `SELECT k.project_id, u.suspended_at FROM api_keys k
+     INNER JOIN projects p ON p.id = k.project_id
+     INNER JOIN users u ON u.id = p.user_id
+     WHERE k.hashed_key = $1 AND k.revoked_at IS NULL`,
     [hashedKey],
   );
 
   if (result.rows.length === 0) {
     res.status(401).json({ message: "Invalid or revoked API key" });
+    return;
+  }
+
+  if (result.rows[0].suspended_at) {
+    res.status(403).json({ code: "account_suspended", message: "This account is suspended" });
     return;
   }
 

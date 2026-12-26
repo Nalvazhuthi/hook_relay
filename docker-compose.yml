@@ -1,49 +1,83 @@
+# Run "node scripts/create-env.mjs" once, then "docker compose up --build".
+
+x-backend: &backend
+  build: ./backend
+  restart: unless-stopped
+  environment: &backend-env
+    DATABASE_URL: postgresql://postgres:${POSTGRES_PASSWORD}@postgres:5432/hook_relay
+    JWT_SECRET: ${JWT_SECRET:?Run "node scripts/create-env.mjs" first}
+    ENCRYPTION_KEY: ${ENCRYPTION_KEY:?Run "node scripts/create-env.mjs" first}
+    PREVIOUS_ENCRYPTION_KEY: ${PREVIOUS_ENCRYPTION_KEY:-}
+    SMTP_URL: ${SMTP_URL:-}
+    MAIL_FROM: ${MAIL_FROM:-HookRelay <no-reply@example.com>}
+    APP_URL: ${APP_URL:-http://localhost:3000}
+    CORS_ORIGIN: ${APP_URL:-http://localhost:3000}
+    PUBLIC_API_URL: ${PUBLIC_API_URL:-http://localhost:4000}
+    INTERNAL_API_URL: http://api:4000
+    RETENTION_DAYS: ${RETENTION_DAYS:-30}
+    PORT: "4000"
+
 services:
   postgres:
     image: postgres:16-alpine
     restart: unless-stopped
     environment:
       POSTGRES_USER: postgres
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-0305}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Run "node scripts/create-env.mjs" first}
       POSTGRES_DB: hook_relay
     ports:
-      - "5432:5432"
+      # Only this computer can connect to these ports. To go public, put an HTTPS proxy in front
+      # of the web and api services.
+      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
     volumes:
       - pgdata:/var/lib/postgresql/data
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U postgres -d hook_relay"]
       interval: 5s
       timeout: 5s
-      retries: 5
+      retries: 10
 
-  api:
-    image: node:22-alpine
-    working_dir: /app
-    volumes:
-      - ./backend:/app
-    command: npm run dev
-    ports:
-      - "4000:4000"
-    env_file:
-      - ./backend/.env
-    environment:
-      DATABASE_URL: postgresql://postgres:${POSTGRES_PASSWORD:-0305}@postgres:5432/hook_relay
+  migrate:
+    <<: *backend
+    command: npm run migrate
+    restart: "no"
     depends_on:
       postgres:
         condition: service_healthy
 
-  worker:
-    image: node:22-alpine
-    working_dir: /app
-    volumes:
-      - ./backend:/app
-    command: npm run worker
-    env_file:
-      - ./backend/.env
-    environment:
-      DATABASE_URL: postgresql://postgres:${POSTGRES_PASSWORD:-0305}@postgres:5432/hook_relay
+  api:
+    <<: *backend
+    command: node ./src/server.ts
+    ports:
+      - "127.0.0.1:${API_PORT:-4000}:4000"
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:4000/health"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
     depends_on:
-      postgres:
+      migrate:
+        condition: service_completed_successfully
+
+  worker:
+    <<: *backend
+    command: node ./src/worker.ts
+    # Lets deliveries that are being sent finish.
+    stop_grace_period: 30s
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+
+  web:
+    build:
+      context: ./frontend
+      args:
+        NEXT_PUBLIC_API_URL: ${PUBLIC_API_URL:-http://localhost:4000}/api
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${WEB_PORT:-3000}:3000"
+    depends_on:
+      api:
         condition: service_healthy
 
 volumes:

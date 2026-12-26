@@ -1,0 +1,886 @@
+openapi: 3.1.0
+info:
+  title: HookRelay API
+  version: 1.1.0
+  description: |
+    Reliable webhook delivery.
+
+    `/v1` routes use a workspace API key. `/api` routes serve the dashboard and use the token from
+    `/api/auth/login`. Paths say "projects" for what is called a workspace everywhere else.
+
+    **Lists** return `nextCursor`. Pass it back as `cursor` to get the next page; it is null on the
+    last page.
+
+    **Errors** share one shape. Use `code` in your programs, because `message` may change. Quote
+    `requestId` (also in the `X-Request-Id` header) when you ask for help.
+servers:
+  - url: http://localhost:4000
+    description: Local development server
+components:
+  securitySchemes:
+    BearerJWT:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+    ApiKeyAuth:
+      type: http
+      scheme: bearer
+      description: Workspace API key (hr_live_...)
+  parameters:
+    Id: { name: id, in: path, required: true, schema: { type: string } }
+    ProjectId: { name: id, in: path, required: true, description: Workspace ID, schema: { type: string } }
+    EndpointId: { name: endpointId, in: path, required: true, schema: { type: string } }
+    Limit: { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 50 } }
+    Cursor: { name: cursor, in: query, description: nextCursor from the previous page, schema: { type: string } }
+    CustomerId: { name: customerId, in: query, description: Only items for this customer, schema: { type: string } }
+    EventStatus:
+      name: status
+      in: query
+      schema: { type: string, enum: [pending, processing, retrying, succeeded, paused, dead, canceled, no_subscribers] }
+    Range: { name: range, in: query, schema: { type: string, enum: [24h, 7d, 30d, all], default: all } }
+    Search: { name: q, in: query, description: Part of an event ID or type, schema: { type: string } }
+  responses:
+    Error:
+      description: Something was wrong with the request
+      content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+    Unauthorized:
+      description: Missing, invalid or expired credentials
+      content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+    NotFound:
+      description: Not found
+      content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+    RateLimited:
+      description: Too many requests. Wait for the number of seconds in Retry-After.
+      headers: { Retry-After: { schema: { type: integer } } }
+      content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+  schemas:
+    Error:
+      type: object
+      required: [code, message, requestId]
+      properties:
+        code:
+          type: string
+          description: >-
+            One of invalid_request, invalid_json, invalid_token, unauthorized, forbidden, not_found,
+            conflict, idempotency_conflict, endpoint_disabled, endpoint_deleted, account_suspended, rotation_in_progress, slug_taken, gone, payload_too_large,
+            rate_limited, internal_error.
+        message: { type: string }
+        field: { type: string, description: The request field at fault, if there is one }
+        requestId: { type: string }
+    Message:
+      type: object
+      properties: { message: { type: string } }
+    Project:
+      type: object
+      properties:
+        id: { type: string }
+        name: { type: string }
+        slug: { type: string }
+        created_at: { type: string, format: date-time }
+    Endpoint:
+      type: object
+      properties:
+        id: { type: string }
+        url: { type: string, format: uri }
+        status: { type: string, enum: [active, disabled] }
+        customer_id: { type: [string, 'null'] }
+        rate_limit: { type: [integer, 'null'], description: Reserved. Not enforced yet. }
+        concurrency_limit: { type: [integer, 'null'] }
+        previous_secret_expires_at: { type: [string, 'null'], format: date-time, description: Until when the secret from before the last rotation still works }
+        failing_since: { type: [string, 'null'], format: date-time, description: When the current run of failures began }
+        subscriptions: { type: array, items: { type: string } }
+        created_at: { type: string, format: date-time }
+    EndpointInput:
+      type: object
+      properties:
+        url: { type: string, format: uri, description: An https:// address on a public server }
+        subscriptions:
+          type: array
+          minItems: 1
+          description: Exact event types, required for new endpoints. Wildcards are not supported.
+          items: { type: string }
+        customerId:
+          type: [string, 'null']
+          maxLength: 255
+          description: If set, the endpoint only receives events sent with the same customerId.
+    EndpointWithSecret:
+      type: object
+      properties:
+        endpoint: { $ref: '#/components/schemas/Endpoint' }
+        signingSecret: { type: string, description: Shown only once }
+    EndpointList:
+      type: object
+      properties:
+        endpoints: { type: array, items: { $ref: '#/components/schemas/Endpoint' } }
+        nextCursor: { type: [string, 'null'] }
+    EventSummary:
+      type: object
+      properties:
+        id: { type: string }
+        type: { type: string }
+        customer_id: { type: [string, 'null'] }
+        status:
+          type: string
+          enum: [pending, processing, retrying, succeeded, paused, dead, canceled, no_subscribers]
+          description: >-
+            The delivery status needing the most attention, or no_subscribers if no endpoint
+            was subscribed.
+        created_at: { type: string, format: date-time }
+    EventList:
+      type: object
+      properties:
+        events: { type: array, items: { $ref: '#/components/schemas/EventSummary' } }
+        nextCursor: { type: [string, 'null'] }
+    EventDetail:
+      type: object
+      properties:
+        event:
+          allOf:
+            - $ref: '#/components/schemas/EventSummary'
+            - type: object
+              properties:
+                payload: { type: [object, array] }
+                payload_text: { type: string, description: The payload exactly as it was received. Use it for numbers too large for your JSON parser. }
+                idempotency_key: { type: [string, 'null'] }
+        deliveries: { type: array, items: { $ref: '#/components/schemas/Delivery' } }
+    Delivery:
+      type: object
+      properties:
+        id: { type: string }
+        endpoint_id: { type: string }
+        endpoint_url: { type: string }
+        endpoint_status: { type: string, enum: [active, disabled, deleted] }
+        status:
+          type: string
+          enum: [pending, processing, retrying, succeeded, paused, dead, canceled]
+          description: paused means the endpoint is disabled, and the delivery is sent once it is enabled. retrying means an attempt failed and another one follows. dead means it ran out of retries. canceled means the endpoint was deleted first.
+        attempt_count: { type: integer }
+        next_attempt_at: { type: [string, 'null'], format: date-time, description: Null if the event arrived while the endpoint was disabled }
+        created_at: { type: string, format: date-time }
+        attempts:
+          type: array
+          items:
+            type: object
+            properties:
+              id: { type: string }
+              status_code: { type: [integer, 'null'] }
+              duration_ms: { type: integer }
+              error: { type: [string, 'null'] }
+              response_body: { type: [string, 'null'], description: The first 1,000 characters }
+              created_at: { type: string, format: date-time }
+    FailedDeliveryList:
+      type: object
+      properties:
+        deliveries:
+          type: array
+          items:
+            type: object
+            properties:
+              id: { type: string }
+              event_id: { type: string }
+              event_type: { type: string }
+              endpoint_id: { type: string }
+              endpoint_url: { type: string }
+              endpoint_status: { type: string, enum: [active, disabled] }
+              attempt_count: { type: integer }
+              last_error: { type: [string, 'null'] }
+              last_status_code: { type: [integer, 'null'] }
+              updated_at: { type: string, format: date-time }
+        nextCursor: { type: [string, 'null'] }
+    ReplayRange:
+      type: object
+      required: [since]
+      properties:
+        since: { type: string, format: date-time, description: Replay events sent from this time on }
+        until: { type: string, format: date-time, description: and before this time. Defaults to now. }
+    ReplayResult:
+      type: object
+      properties: { replayed: { type: integer, description: Deliveries queued again } }
+paths:
+  /v1/events:
+    get:
+      summary: List events, newest first
+      security: [{ ApiKeyAuth: [] }]
+      parameters:
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Cursor'
+        - $ref: '#/components/parameters/EventStatus'
+        - { name: type, in: query, description: Exact event type, schema: { type: string } }
+        - $ref: '#/components/parameters/CustomerId'
+        - $ref: '#/components/parameters/Range'
+        - $ref: '#/components/parameters/Search'
+      responses:
+        "200":
+          description: A page of events
+          content: { application/json: { schema: { $ref: '#/components/schemas/EventList' } } }
+        "400": { $ref: '#/components/responses/Error' }
+        "401": { $ref: '#/components/responses/Unauthorized' }
+    post:
+      summary: Send an event
+      description: >-
+        Without customerId, the event goes only to endpoints that have no customerId.
+      security: [{ ApiKeyAuth: [] }]
+      parameters:
+        - { name: idempotency-key, in: header, description: Repeats with the same key return the first event for as long as it is kept, schema: { type: string } }
+      requestBody:
+        required: true
+        content: { application/json: { schema: { type: object, required: [type, payload], properties: { type: { type: string }, payload: { type: [object, array], description: Up to 256 KB }, customerId: { type: string, maxLength: 255, description: Deliver only to endpoints with this customerId } } } } }
+      responses:
+        "202":
+          description: Event saved and deliveries queued. deduplicated is true if the key was used before.
+          content: { application/json: { schema: { type: object, properties: { eventId: { type: string }, deliveriesCreated: { type: integer }, deduplicated: { type: boolean } } } } }
+        "400": { $ref: '#/components/responses/Error' }
+        "401": { $ref: '#/components/responses/Unauthorized' }
+        "409":
+          description: The idempotency key was already used for an event with a different type, payload or customer
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        "413":
+          description: The payload is larger than 256 KB
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        "429": { $ref: '#/components/responses/RateLimited' }
+  /v1/events/{id}:
+    get:
+      summary: Get an event with its deliveries and attempts
+      security: [{ ApiKeyAuth: [] }]
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      responses:
+        "200":
+          description: The event
+          content: { application/json: { schema: { $ref: '#/components/schemas/EventDetail' } } }
+        "401": { $ref: '#/components/responses/Unauthorized' }
+        "404": { $ref: '#/components/responses/NotFound' }
+  /v1/endpoints:
+    get:
+      summary: List endpoints, newest first
+      security: [{ ApiKeyAuth: [] }]
+      parameters:
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Cursor'
+        - $ref: '#/components/parameters/CustomerId'
+      responses:
+        "200":
+          description: A page of endpoints
+          content: { application/json: { schema: { $ref: '#/components/schemas/EndpointList' } } }
+        "400": { $ref: '#/components/responses/Error' }
+        "401": { $ref: '#/components/responses/Unauthorized' }
+    post:
+      summary: Create an endpoint
+      description: >-
+        url is required.
+      security: [{ ApiKeyAuth: [] }]
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/EndpointInput' } } }
+      responses:
+        "201":
+          description: Endpoint created
+          content: { application/json: { schema: { $ref: '#/components/schemas/EndpointWithSecret' } } }
+        "400": { $ref: '#/components/responses/Error' }
+        "401": { $ref: '#/components/responses/Unauthorized' }
+  /v1/endpoints/{id}:
+    get:
+      summary: Get an endpoint
+      security: [{ ApiKeyAuth: [] }]
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      responses:
+        "200":
+          description: The endpoint
+          content: { application/json: { schema: { type: object, properties: { endpoint: { $ref: '#/components/schemas/Endpoint' } } } } }
+        "401": { $ref: '#/components/responses/Unauthorized' }
+        "404": { $ref: '#/components/responses/NotFound' }
+    patch:
+      summary: Update an endpoint
+      description: >-
+        Fields you leave out stay as they are.
+      security: [{ ApiKeyAuth: [] }]
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      requestBody:
+        required: true
+        content: { application/json: { schema: { allOf: [{ $ref: '#/components/schemas/EndpointInput' }, { type: object, properties: { status: { type: string, enum: [active, disabled] } } }] } } }
+      responses:
+        "200":
+          description: Endpoint updated
+          content: { application/json: { schema: { type: object, properties: { endpoint: { $ref: '#/components/schemas/Endpoint' } } } } }
+        "400": { $ref: '#/components/responses/Error' }
+        "401": { $ref: '#/components/responses/Unauthorized' }
+        "404": { $ref: '#/components/responses/NotFound' }
+    delete:
+      summary: Delete an endpoint and its delivery history
+      security: [{ ApiKeyAuth: [] }]
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      responses:
+        "200":
+          description: Endpoint deleted
+          content: { application/json: { schema: { $ref: '#/components/schemas/Message' } } }
+        "401": { $ref: '#/components/responses/Unauthorized' }
+        "404": { $ref: '#/components/responses/NotFound' }
+  /v1/endpoints/{id}/rotate-secret:
+    post:
+      summary: Create a new signing secret
+      security: [{ ApiKeyAuth: [] }]
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      requestBody:
+        content: { application/json: { schema: { type: object, properties: { replacePrevious: { type: boolean, default: false, description: Rotate even if the previous secret still works. It stops working at once. } } } } }
+      responses:
+        "409":
+          description: rotation_in_progress. The previous secret still works, and replacePrevious was not set.
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        "200":
+          description: The new secret. Webhooks carry signatures for both secrets for 24 hours.
+          content: { application/json: { schema: { type: object, properties: { message: { type: string }, signingSecret: { type: string } } } } }
+        "401": { $ref: '#/components/responses/Unauthorized' }
+        "404": { $ref: '#/components/responses/NotFound' }
+  /v1/endpoints/{id}/replay:
+    post:
+      summary: Replay all failed deliveries from a period, including those waiting for a retry
+      security: [{ ApiKeyAuth: [] }]
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/ReplayRange' } } }
+      responses:
+        "200":
+          description: Deliveries queued again
+          content: { application/json: { schema: { $ref: '#/components/schemas/ReplayResult' } } }
+        "400": { $ref: '#/components/responses/Error' }
+        "401": { $ref: '#/components/responses/Unauthorized' }
+        "404": { $ref: '#/components/responses/NotFound' }
+        "409":
+          description: The endpoint is disabled
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+  /v1/deliveries:
+    get:
+      summary: List deliveries that ran out of retries
+      security: [{ ApiKeyAuth: [] }]
+      parameters:
+        - { name: status, in: query, required: true, schema: { type: string, enum: [dead] } }
+        - { name: endpointId, in: query, schema: { type: string } }
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Cursor'
+      responses:
+        "200":
+          description: A page of failed deliveries
+          content: { application/json: { schema: { $ref: '#/components/schemas/FailedDeliveryList' } } }
+        "400": { $ref: '#/components/responses/Error' }
+        "401": { $ref: '#/components/responses/Unauthorized' }
+  /v1/deliveries/{id}/replay:
+    post:
+      summary: Replay one delivery
+      security: [{ ApiKeyAuth: [] }]
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      responses:
+        "200":
+          description: Delivery queued again
+          content: { application/json: { schema: { $ref: '#/components/schemas/Message' } } }
+        "401": { $ref: '#/components/responses/Unauthorized' }
+        "404": { $ref: '#/components/responses/NotFound' }
+        "409":
+          description: The delivery's endpoint is disabled
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+  /api/auth/register:
+    post:
+      summary: Create an account
+      security: []
+      requestBody:
+        required: true
+        content: { application/json: { schema: { type: object, required: [name, email, password], properties: { name: { type: string }, email: { type: string, format: email }, password: { type: string, minLength: 8 } } } } }
+      responses:
+        "201":
+          description: Account created. A confirmation email is sent. The token signs the new user in.
+          content: { application/json: { schema: { type: object, properties: { token: { type: string } } } } }
+        "400": { $ref: '#/components/responses/Error' }
+        "409":
+          description: The email address is already registered
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        "429": { $ref: '#/components/responses/RateLimited' }
+  /api/auth/login:
+    post:
+      summary: Sign in
+      security: []
+      requestBody:
+        required: true
+        content: { application/json: { schema: { type: object, required: [email, password], properties: { email: { type: string, format: email }, password: { type: string } } } } }
+      responses:
+        "200":
+          description: A token for the /api routes, valid for one day
+          content: { application/json: { schema: { type: object, properties: { token: { type: string } } } } }
+        "401": { $ref: '#/components/responses/Unauthorized' }
+        "429": { $ref: '#/components/responses/RateLimited' }
+  /api/auth/getme:
+    get:
+      summary: Get the signed-in user
+      security: [{ BearerJWT: [] }]
+      responses:
+        "200":
+          description: The user
+        "401": { $ref: '#/components/responses/Unauthorized' }
+  /api/auth/me:
+    patch:
+      summary: Change your name
+      security: [{ BearerJWT: [] }]
+      requestBody:
+        required: true
+        content: { application/json: { schema: { type: object, required: [name], properties: { name: { type: string, maxLength: 100 } } } } }
+      responses:
+        "200":
+          description: The user
+        "400": { $ref: '#/components/responses/Error' }
+        "401": { $ref: '#/components/responses/Unauthorized' }
+    delete:
+      summary: Delete your account and all your workspaces
+      security: [{ BearerJWT: [] }]
+      requestBody:
+        required: true
+        content: { application/json: { schema: { type: object, required: [password], properties: { password: { type: string } } } } }
+      responses:
+        "200":
+          description: Account deleted
+          content: { application/json: { schema: { $ref: '#/components/schemas/Message' } } }
+        "400": { $ref: '#/components/responses/Error' }
+        "401": { $ref: '#/components/responses/Unauthorized' }
+        "429": { $ref: '#/components/responses/RateLimited' }
+  /api/auth/change-email:
+    post:
+      summary: Change your email address. The new one has to be confirmed.
+      security: [{ BearerJWT: [] }]
+      requestBody:
+        required: true
+        content: { application/json: { schema: { type: object, required: [email, password], properties: { email: { type: string, format: email }, password: { type: string } } } } }
+      responses:
+        "200":
+          description: Address changed
+          content: { application/json: { schema: { $ref: '#/components/schemas/Message' } } }
+        "400": { $ref: '#/components/responses/Error' }
+        "401": { $ref: '#/components/responses/Unauthorized' }
+        "409":
+          description: Another account uses this address
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        "429": { $ref: '#/components/responses/RateLimited' }
+  /api/auth/change-password:
+    post:
+      summary: Change your password and end every other session
+      security: [{ BearerJWT: [] }]
+      requestBody:
+        required: true
+        content: { application/json: { schema: { type: object, required: [currentPassword, newPassword], properties: { currentPassword: { type: string }, newPassword: { type: string, minLength: 8 } } } } }
+      responses:
+        "200":
+          description: Password changed. The token replaces the one used for this request.
+          content: { application/json: { schema: { type: object, properties: { message: { type: string }, token: { type: string } } } } }
+        "400": { $ref: '#/components/responses/Error' }
+        "401": { $ref: '#/components/responses/Unauthorized' }
+        "429": { $ref: '#/components/responses/RateLimited' }
+  /api/auth/forgot-password:
+    post:
+      summary: Email a password reset link
+      security: []
+      requestBody:
+        required: true
+        content: { application/json: { schema: { type: object, required: [email], properties: { email: { type: string, format: email } } } } }
+      responses:
+        "202":
+          description: Always the same reply, whether or not the account exists
+          content: { application/json: { schema: { $ref: '#/components/schemas/Message' } } }
+        "400": { $ref: '#/components/responses/Error' }
+        "429": { $ref: '#/components/responses/RateLimited' }
+  /api/auth/reset-password:
+    post:
+      summary: Set a new password and end every session
+      security: []
+      requestBody:
+        required: true
+        content: { application/json: { schema: { type: object, required: [token, password], properties: { token: { type: string }, password: { type: string, minLength: 8 } } } } }
+      responses:
+        "200":
+          description: Password changed
+          content: { application/json: { schema: { $ref: '#/components/schemas/Message' } } }
+        "400": { $ref: '#/components/responses/Error' }
+        "429": { $ref: '#/components/responses/RateLimited' }
+  /api/auth/verify-email:
+    post:
+      summary: Confirm an email address
+      security: []
+      requestBody:
+        required: true
+        content: { application/json: { schema: { type: object, required: [token], properties: { token: { type: string } } } } }
+      responses:
+        "200":
+          description: Address confirmed
+          content: { application/json: { schema: { $ref: '#/components/schemas/Message' } } }
+        "400": { $ref: '#/components/responses/Error' }
+        "429": { $ref: '#/components/responses/RateLimited' }
+  /api/auth/resend-verification:
+    post:
+      summary: Send the confirmation email again
+      security: [{ BearerJWT: [] }]
+      responses:
+        "202":
+          description: Email sent
+          content: { application/json: { schema: { $ref: '#/components/schemas/Message' } } }
+        "401": { $ref: '#/components/responses/Unauthorized' }
+        "429": { $ref: '#/components/responses/RateLimited' }
+  /api/projects:
+    get:
+      summary: List workspaces
+      security: [{ BearerJWT: [] }]
+      responses:
+        "200":
+          description: Your workspaces
+          content: { application/json: { schema: { type: object, properties: { projects: { type: array, items: { $ref: '#/components/schemas/Project' } } } } } }
+        "401": { $ref: '#/components/responses/Unauthorized' }
+    post:
+      summary: Create a workspace
+      security: [{ BearerJWT: [] }]
+      requestBody:
+        required: true
+        content: { application/json: { schema: { type: object, required: [name], properties: { name: { type: string, maxLength: 100 }, slug: { type: string, description: Generated from the name if left out } } } } }
+      responses:
+        "201":
+          description: Workspace created
+          content: { application/json: { schema: { type: object, properties: { project: { $ref: '#/components/schemas/Project' } } } } }
+        "400": { $ref: '#/components/responses/Error' }
+        "401": { $ref: '#/components/responses/Unauthorized' }
+        "409":
+          description: The slug is already in use
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+  /api/projects/{id}:
+    patch:
+      summary: Rename a workspace
+      security: [{ BearerJWT: [] }]
+      parameters:
+        - $ref: '#/components/parameters/ProjectId'
+      requestBody:
+        required: true
+        content: { application/json: { schema: { type: object, required: [name], properties: { name: { type: string } } } } }
+      responses:
+        "200":
+          description: Workspace renamed
+          content: { application/json: { schema: { type: object, properties: { project: { $ref: '#/components/schemas/Project' } } } } }
+        "400": { $ref: '#/components/responses/Error' }
+        "401": { $ref: '#/components/responses/Unauthorized' }
+        "404": { $ref: '#/components/responses/NotFound' }
+    delete:
+      summary: Delete a workspace and everything in it
+      security: [{ BearerJWT: [] }]
+      parameters:
+        - $ref: '#/components/parameters/ProjectId'
+      responses:
+        "200":
+          description: Workspace deleted
+          content: { application/json: { schema: { $ref: '#/components/schemas/Message' } } }
+        "401": { $ref: '#/components/responses/Unauthorized' }
+        "404": { $ref: '#/components/responses/NotFound' }
+  /api/projects/{id}/overview:
+    get:
+      summary: Get delivery statistics
+      security: [{ BearerJWT: [] }]
+      parameters:
+        - $ref: '#/components/parameters/ProjectId'
+        - { name: range, in: query, schema: { type: string, enum: [24h, 7d, 30d], default: 24h } }
+      responses:
+        "200":
+          description: Statistics, recent events and endpoint health
+        "401": { $ref: '#/components/responses/Unauthorized' }
+        "404": { $ref: '#/components/responses/NotFound' }
+  /api/projects/{id}/test-event:
+    post:
+      summary: Send a test event to one endpoint, or to those subscribed to test.event
+      security: [{ BearerJWT: [] }]
+      parameters:
+        - $ref: '#/components/parameters/ProjectId'
+      requestBody:
+        content: { application/json: { schema: { type: object, properties: { endpointId: { type: string, description: 'If left out, every active endpoint subscribed to test.event that has no customer' } } } } }
+      responses:
+        "409":
+          description: The chosen endpoint is disabled
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        "202":
+          description: Test event queued
+        "401": { $ref: '#/components/responses/Unauthorized' }
+        "404": { $ref: '#/components/responses/NotFound' }
+  /api/projects/{id}/events:
+    get:
+      summary: List events, newest first
+      security: [{ BearerJWT: [] }]
+      parameters:
+        - $ref: '#/components/parameters/ProjectId'
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Cursor'
+        - $ref: '#/components/parameters/EventStatus'
+        - $ref: '#/components/parameters/CustomerId'
+        - $ref: '#/components/parameters/Range'
+        - $ref: '#/components/parameters/Search'
+      responses:
+        "200":
+          description: A page of events
+          content: { application/json: { schema: { $ref: '#/components/schemas/EventList' } } }
+        "400": { $ref: '#/components/responses/Error' }
+        "401": { $ref: '#/components/responses/Unauthorized' }
+        "404": { $ref: '#/components/responses/NotFound' }
+  /api/projects/{id}/events/{eventId}:
+    get:
+      summary: Get an event with its deliveries and attempts
+      security: [{ BearerJWT: [] }]
+      parameters:
+        - $ref: '#/components/parameters/ProjectId'
+        - { name: eventId, in: path, required: true, schema: { type: string } }
+      responses:
+        "200":
+          description: The event
+          content: { application/json: { schema: { $ref: '#/components/schemas/EventDetail' } } }
+        "401": { $ref: '#/components/responses/Unauthorized' }
+        "404": { $ref: '#/components/responses/NotFound' }
+  /api/projects/{id}/dlq:
+    get:
+      summary: List deliveries that ran out of retries
+      security: [{ BearerJWT: [] }]
+      parameters:
+        - $ref: '#/components/parameters/ProjectId'
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Cursor'
+      responses:
+        "200":
+          description: A page of failed deliveries
+          content: { application/json: { schema: { $ref: '#/components/schemas/FailedDeliveryList' } } }
+        "400": { $ref: '#/components/responses/Error' }
+        "401": { $ref: '#/components/responses/Unauthorized' }
+        "404": { $ref: '#/components/responses/NotFound' }
+  /api/projects/{id}/dlq/{deliveryId}/replay:
+    post:
+      summary: Replay one delivery
+      security: [{ BearerJWT: [] }]
+      parameters:
+        - $ref: '#/components/parameters/ProjectId'
+        - { name: deliveryId, in: path, required: true, schema: { type: string } }
+      responses:
+        "200":
+          description: Delivery queued again
+          content: { application/json: { schema: { $ref: '#/components/schemas/Message' } } }
+        "401": { $ref: '#/components/responses/Unauthorized' }
+        "404": { $ref: '#/components/responses/NotFound' }
+        "409":
+          description: The delivery's endpoint is disabled
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+  /api/projects/{id}/endpoints:
+    get:
+      summary: List endpoints, newest first
+      security: [{ BearerJWT: [] }]
+      parameters:
+        - $ref: '#/components/parameters/ProjectId'
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Cursor'
+        - $ref: '#/components/parameters/CustomerId'
+      responses:
+        "200":
+          description: A page of endpoints
+          content: { application/json: { schema: { $ref: '#/components/schemas/EndpointList' } } }
+        "400": { $ref: '#/components/responses/Error' }
+        "401": { $ref: '#/components/responses/Unauthorized' }
+        "404": { $ref: '#/components/responses/NotFound' }
+    post:
+      summary: Create an endpoint
+      security: [{ BearerJWT: [] }]
+      parameters:
+        - $ref: '#/components/parameters/ProjectId'
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/EndpointInput' } } }
+      responses:
+        "201":
+          description: Endpoint created
+          content: { application/json: { schema: { $ref: '#/components/schemas/EndpointWithSecret' } } }
+        "400": { $ref: '#/components/responses/Error' }
+        "401": { $ref: '#/components/responses/Unauthorized' }
+        "404": { $ref: '#/components/responses/NotFound' }
+  /api/projects/{id}/endpoints/{endpointId}:
+    get:
+      summary: Get an endpoint with its recent deliveries
+      security: [{ BearerJWT: [] }]
+      parameters:
+        - $ref: '#/components/parameters/ProjectId'
+        - $ref: '#/components/parameters/EndpointId'
+      responses:
+        "200":
+          description: The endpoint
+          content: { application/json: { schema: { type: object, properties: { endpoint: { $ref: '#/components/schemas/Endpoint' } } } } }
+        "401": { $ref: '#/components/responses/Unauthorized' }
+        "404": { $ref: '#/components/responses/NotFound' }
+    patch:
+      summary: Update an endpoint
+      description: >-
+        Fields you leave out stay as they are.
+      security: [{ BearerJWT: [] }]
+      parameters:
+        - $ref: '#/components/parameters/ProjectId'
+        - $ref: '#/components/parameters/EndpointId'
+      requestBody:
+        required: true
+        content: { application/json: { schema: { allOf: [{ $ref: '#/components/schemas/EndpointInput' }, { type: object, properties: { status: { type: string, enum: [active, disabled] } } }] } } }
+      responses:
+        "200":
+          description: Endpoint updated
+          content: { application/json: { schema: { type: object, properties: { endpoint: { $ref: '#/components/schemas/Endpoint' } } } } }
+        "400": { $ref: '#/components/responses/Error' }
+        "401": { $ref: '#/components/responses/Unauthorized' }
+        "404": { $ref: '#/components/responses/NotFound' }
+    delete:
+      summary: Delete an endpoint and its delivery history
+      security: [{ BearerJWT: [] }]
+      parameters:
+        - $ref: '#/components/parameters/ProjectId'
+        - $ref: '#/components/parameters/EndpointId'
+      responses:
+        "200":
+          description: Endpoint deleted
+          content: { application/json: { schema: { $ref: '#/components/schemas/Message' } } }
+        "401": { $ref: '#/components/responses/Unauthorized' }
+        "404": { $ref: '#/components/responses/NotFound' }
+  /api/projects/{id}/endpoints/{endpointId}/rotate-secret:
+    post:
+      summary: Create a new signing secret
+      security: [{ BearerJWT: [] }]
+      parameters:
+        - $ref: '#/components/parameters/ProjectId'
+        - $ref: '#/components/parameters/EndpointId'
+      requestBody:
+        content: { application/json: { schema: { type: object, properties: { replacePrevious: { type: boolean, default: false, description: Rotate even if the previous secret still works. It stops working at once. } } } } }
+      responses:
+        "409":
+          description: rotation_in_progress. The previous secret still works, and replacePrevious was not set.
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        "200":
+          description: The new secret. Webhooks carry signatures for both secrets for 24 hours.
+          content: { application/json: { schema: { type: object, properties: { message: { type: string }, signingSecret: { type: string } } } } }
+        "401": { $ref: '#/components/responses/Unauthorized' }
+        "404": { $ref: '#/components/responses/NotFound' }
+  /api/projects/{id}/endpoints/{endpointId}/replay:
+    post:
+      summary: Replay all failed deliveries from a period, including those waiting for a retry
+      security: [{ BearerJWT: [] }]
+      parameters:
+        - $ref: '#/components/parameters/ProjectId'
+        - $ref: '#/components/parameters/EndpointId'
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/ReplayRange' } } }
+      responses:
+        "200":
+          description: Deliveries queued again
+          content: { application/json: { schema: { $ref: '#/components/schemas/ReplayResult' } } }
+        "400": { $ref: '#/components/responses/Error' }
+        "401": { $ref: '#/components/responses/Unauthorized' }
+        "404": { $ref: '#/components/responses/NotFound' }
+        "409":
+          description: The endpoint is disabled
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+  /api/projects/{id}/keys:
+    get:
+      summary: List API keys
+      security: [{ BearerJWT: [] }]
+      parameters:
+        - $ref: '#/components/parameters/ProjectId'
+      responses:
+        "200":
+          description: Names and prefixes, never full keys
+        "401": { $ref: '#/components/responses/Unauthorized' }
+        "404": { $ref: '#/components/responses/NotFound' }
+    post:
+      summary: Create an API key
+      security: [{ BearerJWT: [] }]
+      parameters:
+        - $ref: '#/components/parameters/ProjectId'
+      requestBody:
+        required: true
+        content: { application/json: { schema: { type: object, properties: { name: { type: string } } } } }
+      responses:
+        "201":
+          description: The full key, shown only once
+        "401": { $ref: '#/components/responses/Unauthorized' }
+        "404": { $ref: '#/components/responses/NotFound' }
+  /api/projects/{id}/keys/{keyId}:
+    delete:
+      summary: Revoke an API key
+      security: [{ BearerJWT: [] }]
+      parameters:
+        - $ref: '#/components/parameters/ProjectId'
+        - { name: keyId, in: path, required: true, schema: { type: string } }
+      responses:
+        "200":
+          description: Key revoked
+          content: { application/json: { schema: { $ref: '#/components/schemas/Message' } } }
+        "401": { $ref: '#/components/responses/Unauthorized' }
+        "404": { $ref: '#/components/responses/NotFound' }
+  /api/projects/{id}/inboxes:
+    get:
+      summary: List active test inboxes
+      security: [{ BearerJWT: [] }]
+      parameters:
+        - $ref: '#/components/parameters/ProjectId'
+      responses:
+        "200":
+          description: Test inboxes
+        "401": { $ref: '#/components/responses/Unauthorized' }
+    post:
+      summary: Create a test inbox that lasts 24 hours
+      security: [{ BearerJWT: [] }]
+      parameters:
+        - $ref: '#/components/parameters/ProjectId'
+      responses:
+        "201":
+          description: Test inbox created
+        "401": { $ref: '#/components/responses/Unauthorized' }
+        "404": { $ref: '#/components/responses/NotFound' }
+  /api/projects/{id}/inboxes/{inboxId}:
+    delete:
+      summary: Delete a test inbox
+      security: [{ BearerJWT: [] }]
+      parameters:
+        - $ref: '#/components/parameters/ProjectId'
+        - { name: inboxId, in: path, required: true, schema: { type: string } }
+      responses:
+        "200":
+          description: Test inbox deleted
+          content: { application/json: { schema: { $ref: '#/components/schemas/Message' } } }
+        "401": { $ref: '#/components/responses/Unauthorized' }
+        "404": { $ref: '#/components/responses/NotFound' }
+  /api/projects/{id}/inboxes/{inboxId}/requests:
+    get:
+      summary: List requests a test inbox received
+      security: [{ BearerJWT: [] }]
+      parameters:
+        - $ref: '#/components/parameters/ProjectId'
+        - { name: inboxId, in: path, required: true, schema: { type: string } }
+      responses:
+        "200":
+          description: Received requests
+        "401": { $ref: '#/components/responses/Unauthorized' }
+  /inbox/{inboxId}:
+    post:
+      summary: Receive a webhook in a test inbox
+      security: []
+      parameters:
+        - { name: inboxId, in: path, required: true, schema: { type: string } }
+      responses:
+        "200":
+          description: Request stored
+        "404": { $ref: '#/components/responses/NotFound' }
+        "410":
+          description: The inbox has expired
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+  /health:
+    get:
+      summary: Check that the API and database work
+      security: []
+      responses:
+        "200":
+          description: Working
+        "503":
+          description: The database is not reachable
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
